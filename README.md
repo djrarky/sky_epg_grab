@@ -36,6 +36,16 @@ services:
       REFRESH_HOURS: 48   # How often to refresh the EPG - 6 hours is the default.
     restart: unless-stopped
 ```
+## Shutdown
+
+The entrypoint handles `SIGTERM` and `SIGINT` by stopping the HTTP server and any
+active EPG refresh or refresh timer, waiting for its child processes to exit, and
+then exiting. This also works while waiting between refreshes. The default
+`SIGTERM` stop signal can be used without a Compose override.
+
+After updating the entrypoint, rebuild the image (or pull a published image
+containing the change) and recreate the container to apply it.
+
 ## Environment Variables
 |    Variable   | Default | Description |
 |:-------------:|:-------:|:------------|
