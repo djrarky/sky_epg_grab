@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 
+import argparse
 import os
 import sys
 import requests
@@ -8,6 +9,8 @@ import time
 import datetime
 import xml.etree.cElementTree as ET
 from itertools import islice
+
+DEFAULT_LOGO_SIZE = 512
 
 def get_channel_details(channel_details_uri):
     sky_channel_details = json.loads(requests.get(channel_details_uri).content)
@@ -26,13 +29,13 @@ def write_xml(root, filename):
     tree = ET.ElementTree(root)
     tree.write(filename)
 
-def write_channel_xml(root, channel_details):
+def write_channel_xml(root, channel_details, logo_size=DEFAULT_LOGO_SIZE):
     for channel_number, (channel_name, sid) in channel_details.items():
         channel_xml = ET.SubElement(root, 'channel')
         channel_xml.set('id', f"{channel_number}.uk")
         ET.SubElement(channel_xml, "display-name").text = channel_name
         ET.SubElement(channel_xml, "display-name").text = channel_number
-        icon_uri = f"https://d2n0069hmnqmmx.cloudfront.net/epgdata/1.0/newchanlogos/10000/10000/skychb{sid}.png"
+        icon_uri = f"https://d2n0069hmnqmmx.cloudfront.net/epgdata/1.0/newchanlogos/{logo_size}/{logo_size}/skychb{sid}.png"
         ET.SubElement(channel_xml, "icon").set('src', icon_uri)
     return root
 
@@ -78,22 +81,34 @@ def get_epg_uris(channel_details, root, days):
             day_listings = get_listings(epg_url)
             root = programs(day_listings, root, sid_to_channel)
 
-def get_sky_epg_data(filename, days, region):
+def get_sky_epg_data(filename, days, region, logo_size=DEFAULT_LOGO_SIZE):
     channel_details_uri = f"https://awk.epgsky.com/hawk/linear/services/4101/{region}"
     channel_details = get_channel_details(channel_details_uri)
     root = open_xml()
-    root = write_channel_xml(root, channel_details)
+    root = write_channel_xml(root, channel_details, logo_size)
     get_epg_uris(channel_details, root, days)
     write_xml(root, filename)
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Fetch Sky TV listings as XMLTV.")
+    parser.add_argument("filename", nargs="?", default="sky.xml", help="Output XMLTV file (default: sky.xml)")
+    parser.add_argument(
+        "--logo-size",
+        type=int,
+        default=os.getenv("LOGO_SIZE", str(DEFAULT_LOGO_SIZE)),
+        help="Maximum channel logo width and height in pixels, 1–10000; 0 requests the original. "
+             "Overrides LOGO_SIZE (default: 512).",
+    )
+    args = parser.parse_args()
+    if not 0 <= args.logo_size <= 10000:
+        parser.error("--logo-size must be between 0 and 10000 (0 requests the original)")
+
     # Get values from environment variables or fall back to defaults
     region = int(os.getenv("REGION", 1))
     days = int(os.getenv("EPG_DAYS", 7))
-    filename = sys.argv[1] if len(sys.argv) > 1 else "sky.xml"
 
     if days > 7 or days < 1:
         print("EPG_DAYS must be between 1 and 7")
         sys.exit(1)
 
-    get_sky_epg_data(filename, days, region)
+    get_sky_epg_data(args.filename, days, region, args.logo_size)

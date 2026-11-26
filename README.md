@@ -8,7 +8,7 @@ This Docker container fetches Sky TV EPG data for a specified UK region and serv
 - Includes Program titles, descriptions and images
 - Auto-refreshes on a defined schedule
 - Serves `sky.xml` over HTTP (`http://localhost:8855/sky.xml`)
-- Configurable region, EPG length, and refresh rate
+- Configurable region, EPG length, refresh rate, and channel logo size
 
 ## Docker Run
 
@@ -20,13 +20,13 @@ docker run -d \
   -e EPG_DAYS=7 \
   -e REFRESH_HOURS=48 \
   --restart unless-stopped \
-  ghcr.io/djrarky/m3u-epg-sync:latest
+  ghcr.io/djrarky/sky_epg_grab:latest
 ```
 ## Docker Compose
 ```yaml
 services:
   sky_epg_grab:
-    image: ghcr.io/djrarky/m3u-epg-sync:latest
+    image: ghcr.io/djrarky/sky_epg_grab:latest
     container_name: sky_epg_grab
     ports:
       - "8855:8855"
@@ -52,6 +52,41 @@ containing the change) and recreate the container to apply it.
 | REGION        | 1       | Sky TV region ID. Visit [sky.com/tv-guide](https://www.sky.com/tv-guide), choose your region, and check the URL for `4101-x` — `x` is your region number. Example: `1` = London HD, `2` = Essex HD |
 | EPG_DAYS      | 7       | Number of days of EPG to fetch (1–7) |
 | REFRESH_HOURS | 6       | How often to update the XML (in hours) |
+| LOGO_SIZE     | 512     | Maximum channel logo width and height in pixels; overridden by `--logo-size` |
+
+## Channel logo size
+
+Channel logos default to a **512 × 512 bounding box**. Sky preserves each logo's
+aspect ratio and serves the resized image directly. The grabber puts that URL in
+the XMLTV file; it does not download or resize the logo itself. Programme artwork
+keeps its existing 1200-pixel, 16:9 setting.
+
+Choose a size with `--logo-size` when running the script:
+
+```bash
+python3 sky_epg_grab.py sky.xml --logo-size 1024
+```
+
+Or pass the argument after the Docker image name:
+
+```bash
+docker run -d \
+  --name sky_epg_grab \
+  -p 8855:8855 \
+  -e REGION=7 \
+  --restart unless-stopped \
+  ghcr.io/djrarky/sky_epg_grab:latest --logo-size 1024
+```
+
+For Docker Compose, add `command: ["--logo-size", "1024"]` to the service.
+Alternatively, set `LOGO_SIZE=1024` in the environment. The command-line argument
+takes precedence over `LOGO_SIZE`; if neither is set, the default is 512.
+The chosen size is used on every scheduled refresh.
+
+Accepted values are integers from **1 to 10000**, or **0** for the original image.
+Sky does not enlarge images beyond their original resolution. Original and large
+images can exceed m3u-editor's image limit; 512 is the recommended setting for
+channel logos.
 
 ## Credit
 Based on [Plebster/sky_epg_grab](https://github.com/Plebster/sky_epg_grab) & [GitHub: jtee3d/sky_epg_grab](https://github.com/jtee3d/sky_epg_grab)

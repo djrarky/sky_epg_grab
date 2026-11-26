@@ -4,6 +4,7 @@ REGION="${REGION:-1}"
 EPG_DAYS="${EPG_DAYS:-7}"
 REFRESH_HOURS="${REFRESH_HOURS:-6}"
 XML_FILE="/app/sky.xml"
+GRABBER_ARGS=("$@")
 
 cd /app || exit 1
 
@@ -28,7 +29,7 @@ python3 -m http.server 8855 &
 function update_epg {
     echo "[INFO] Updating EPG XML for region $REGION with $EPG_DAYS day(s)..."
     # Bash can interrupt wait to handle a stop signal immediately.
-    python3 sky_epg_grab.py "$XML_FILE" &
+    python3 sky_epg_grab.py "$XML_FILE" "${GRABBER_ARGS[@]}" &
     wait "$!"
     echo "[INFO] Done at $(date)"
 }

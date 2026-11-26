@@ -11,4 +11,4 @@ RUN chmod +x entrypoint.sh
 
 EXPOSE 8855
 
-CMD ["./entrypoint.sh"]
+ENTRYPOINT ["./entrypoint.sh"]
