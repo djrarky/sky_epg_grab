@@ -4,16 +4,46 @@ import argparse
 import os
 import sys
 import requests
-import json
 import time
 import datetime
 import xml.etree.cElementTree as ET
 from itertools import islice
 
 DEFAULT_LOGO_SIZE = 512
+HAWK_API = "https://awk.epgsky.com/hawk/linear"
+ATLANTIS_API = "https://atlantis.epgsky.com/as"
+SKY_Q_HEADERS = {
+    "X-SkyOTT-Territory": "GB",
+    "X-SkyOTT-Proposition": "SKYQ",
+    "X-SkyOTT-Provider": "SKY",
+}
+REQUEST_TIMEOUT = 30
+
+def get_json(uri, headers=None):
+    response = requests.get(uri, headers=headers, timeout=REQUEST_TIMEOUT)
+    response.raise_for_status()
+    return response.json()
+
+def get_supplemental_channels(region, existing):
+    # Sky's standard guide omits some numbered UHD services. Preserve every
+    # existing slot and use Sky Q only to fill missing, scheduled identities.
+    data = get_json(f"{ATLANTIS_API}/services/4101/{region}", SKY_Q_HEADERS)
+    channels = {}
+    for service in data['services']:
+        number = str(service.get('c') or '')
+        name = service.get('t')
+        sid = service.get('sid')
+        if (not number.isdigit() or int(number) <= 0 or number in existing
+                or service.get('schedule') is not True or not name or not sid):
+            continue
+        if number in channels and channels[number] != [name, str(sid)]:
+            raise ValueError(f"Conflicting supplemental guide slot: {number}")
+        channels[number] = [name, str(sid)]
+    return channels
+
 
 def get_channel_details(channel_details_uri):
-    sky_channel_details = json.loads(requests.get(channel_details_uri).content)
+    sky_channel_details = get_json(channel_details_uri)
     channels = {}
     for channel in sky_channel_details['services']:
         channel_number = channel.get("c", "")
@@ -27,7 +57,14 @@ def open_xml():
 
 def write_xml(root, filename):
     tree = ET.ElementTree(root)
-    tree.write(filename)
+    # Publish only a complete guide; failed refreshes retain the previous XML.
+    temporary = f"{filename}.tmp"
+    try:
+        tree.write(temporary)
+        os.replace(temporary, filename)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
 
 def write_channel_xml(root, channel_details, logo_size=DEFAULT_LOGO_SIZE):
     for channel_number, (channel_name, sid) in channel_details.items():
@@ -39,8 +76,8 @@ def write_channel_xml(root, channel_details, logo_size=DEFAULT_LOGO_SIZE):
         ET.SubElement(channel_xml, "icon").set('src', icon_uri)
     return root
 
-def get_listings(uri):
-    return json.loads(requests.get(uri).content)
+def get_listings(uri, headers=None):
+    return get_json(uri, headers)
 
 def get_program_image_url(program_id, aspect_ratio="16-9", size="1200"):
     return f"https://images.metadata.sky.com/pd-image/{program_id}/{aspect_ratio}/{size}"
@@ -70,23 +107,27 @@ def chunks(data, size=10):
     for i in range(0, len(data), size):
         yield {k: data[k] for k in islice(it, size)}
 
-def get_epg_uris(channel_details, root, days):
+def get_epg_uris(channel_details, root, days, api_root=HAWK_API, headers=None, batch_size=10):
     sid_to_channel = {sid: f"{num}.uk" for num, (_, sid) in channel_details.items()}
-    for sid_chunk in chunks(channel_details, 10):
+    for sid_chunk in chunks(channel_details, batch_size):
         sids = [v[1] for v in sid_chunk.values() if v[1]]
         sid_string = ','.join(sids)
         for day_offset in range(days):
             date = (datetime.datetime.now() + datetime.timedelta(days=day_offset)).strftime('%Y%m%d')
-            epg_url = f"https://awk.epgsky.com/hawk/linear/schedule/{date}/{sid_string}"
-            day_listings = get_listings(epg_url)
+            epg_url = f"{api_root}/schedule/{date}/{sid_string}"
+            day_listings = get_listings(epg_url, headers)
             root = programs(day_listings, root, sid_to_channel)
 
 def get_sky_epg_data(filename, days, region, logo_size=DEFAULT_LOGO_SIZE):
-    channel_details_uri = f"https://awk.epgsky.com/hawk/linear/services/4101/{region}"
+    channel_details_uri = f"{HAWK_API}/services/4101/{region}"
     channel_details = get_channel_details(channel_details_uri)
+    supplemental = get_supplemental_channels(region, channel_details)
     root = open_xml()
-    root = write_channel_xml(root, channel_details, logo_size)
+    root = write_channel_xml(root, {**channel_details, **supplemental}, logo_size)
     get_epg_uris(channel_details, root, days)
+    # Atlantis serves a service-specific schedule. Do not borrow the HD feed's
+    # programmes for a UHD service: their live event selections can differ.
+    get_epg_uris(supplemental, root, days, ATLANTIS_API, SKY_Q_HEADERS, batch_size=1)
     write_xml(root, filename)
 
 if __name__ == "__main__":

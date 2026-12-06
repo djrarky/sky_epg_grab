@@ -4,6 +4,7 @@ This Docker container fetches Sky TV EPG data for a specified UK region and serv
 
 ## Features
 
+- Includes numbered UHD channels missing from Sky's standard guide, using Sky's official Sky Q schedule API
 - Fetches up to 7 days of EPG data
 - Includes Program titles, descriptions and images
 - Auto-refreshes on a defined schedule
@@ -90,3 +91,16 @@ channel logos.
 
 ## Credit
 Based on [Plebster/sky_epg_grab](https://github.com/Plebster/sky_epg_grab) & [GitHub: jtee3d/sky_epg_grab](https://github.com/jtee3d/sky_epg_grab)
+
+## Numbered UHD channels
+
+The grabber preserves the standard Sky region lineup and supplements missing
+numbered channels from Sky's official Sky Q (Atlantis) service list. For example,
+region 7 includes TNT Sports Ultimate at `493.uk` through this source. Each added
+channel uses its own Sky Q programme schedule; existing channel IDs, numbers and
+regional services retain their standard guide source. Unnumbered event services
+and services without schedule support are excluded.
+
+Both APIs must respond successfully before a refresh is published. The complete
+XML is replaced atomically, so a failed fetch keeps the last successful guide.
+No IPTV provider credentials or playback connections are used for EPG refreshes.
