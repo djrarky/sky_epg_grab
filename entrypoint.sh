@@ -30,8 +30,9 @@ function update_epg {
     echo "[INFO] Updating EPG XML for region $REGION with $EPG_DAYS day(s)..."
     # Bash can interrupt wait to handle a stop signal immediately.
     python3 sky_epg_grab.py "$XML_FILE" "${GRABBER_ARGS[@]}" &
-    wait "$!"
-    echo "[INFO] Done at $(date)"
+    if ! wait "$!"; then
+        echo "[ERROR] EPG refresh failed. Next scheduled attempt in ${REFRESH_HOURS}h." >&2
+    fi
 }
 
 # First run

@@ -1,14 +1,15 @@
 # Sky EPG Grabber
 
-This Docker container fetches Sky TV EPG data for a specified UK region and serves it as an XMLTV file via HTTP.
+This Docker container fetches Sky TV listings for a selected region and serves an XMLTV guide and a JSON index of Sky service IDs over HTTP.
 
 ## Features
 
 - Includes numbered UHD channels missing from Sky's standard guide, using Sky's official Sky Q schedule API
+- Looks up the region's HD bouquet directly from Sky on each refresh
 - Fetches up to 7 days of EPG data
-- Includes Program titles, descriptions and images
+- Includes programme titles, descriptions and images
 - Auto-refreshes on a defined schedule
-- Serves `sky.xml` over HTTP (`http://localhost:8855/sky.xml`)
+- Serves [sky.xml](http://localhost:8855/sky.xml) and [sky.services.json](http://localhost:8855/sky.services.json) on port 8855
 - Configurable region, EPG length, refresh rate, and channel logo size
 
 ## Docker Run
@@ -32,7 +33,7 @@ services:
     ports:
       - "8855:8855"
     environment:
-      REGION: 7          # 1 for London (default), 2 for Essex, 3 for Central Midlands...
+      REGION: 7          # Granada
       EPG_DAYS: 7        # Number of days of guide data to grab (1–7 days) - 7 days is default
       REFRESH_HOURS: 48   # How often to refresh the EPG - 6 hours is the default.
     restart: unless-stopped
@@ -50,10 +51,45 @@ containing the change) and recreate the container to apply it.
 ## Environment Variables
 |    Variable   | Default | Description |
 |:-------------:|:-------:|:------------|
-| REGION        | 1       | Sky TV region ID. Visit [sky.com/tv-guide](https://www.sky.com/tv-guide), choose your region, and check the URL for `4101-x` — `x` is your region number. Example: `1` = London HD, `2` = Essex HD |
+| REGION        | 1       | Sky region number (`sb`). Use `1` for London, `7` for Granada or `32` for Wales. |
 | EPG_DAYS      | 7       | Number of days of EPG to fetch (1–7) |
-| REFRESH_HOURS | 6       | How often to update the XML (in hours) |
-| LOGO_SIZE     | 512     | Maximum channel logo width and height in pixels; overridden by `--logo-size` |
+| REFRESH_HOURS | 6       | Hours to wait after each refresh attempt |
+| LOGO_SIZE     | 512     | Maximum channel logo width and height in pixels. The `--logo-size` option overrides this value. |
+
+## Region selection
+
+Find your region by name (`n`) in [Sky's region directory](https://epgservices.sky.com/5.1.1/api/2.1/regions/json).
+Choose the entry with `t` set to `HD` and set `REGION` to its `sb` value.
+The grabber requests the directory once per refresh and uses the matching bouquet
+(`b`) for both the standard guide and Sky Q. For example, Granada uses `4101`
+and Wales uses `4104`. There is no local mapping to maintain.
+
+## Sky service IDs
+
+Keep using `/sky.xml` for XMLTV imports. Channel IDs such as `306.uk` still refer
+to guide numbers. Radio numbers keep their leading zeroes. Applications tracking
+seasonal names can look up the same channel ID in `/sky.services.json` to read
+Sky's service ID directly. A shortened example for Granada follows.
+
+```json
+{
+  "version": 1,
+  "region": 7,
+  "bouquet": 4101,
+  "xmltv_date": "20261224150814 +0000",
+  "services": {
+    "306.uk": {"service_id": "4014", "name": "IndianaJonesHD", "source": "hawk"}
+  }
+}
+```
+
+`hawk` identifies the standard guide and `atlantis` identifies an additional
+Sky Q service. The index uses the same responses as the guide. With a custom
+output name such as `guide.xml`, the index is written to `guide.services.json`.
+
+Each file is replaced atomically in a separate step. If you read both files,
+check that `xmltv_date` matches the `date` attribute on the XML `<tv>` element.
+If the values differ, keep the last matching pair and fetch both again later.
 
 ## Channel logo size
 
@@ -101,6 +137,16 @@ channel uses its own Sky Q programme schedule; existing channel IDs, numbers and
 regional services retain their standard guide source. Unnumbered event services
 and services without schedule support are excluded.
 
-Both APIs must respond successfully before a refresh is published. The complete
-XML is replaced atomically, so a failed fetch keeps the last successful guide.
-No IPTV provider credentials or playback connections are used for EPG refreshes.
+## Refresh checks
+
+The grabber keeps the previous files if it cannot resolve a unique HD bouquet,
+either service list is empty, channel numbers or service IDs conflict, a request
+fails, or the standard guide has no programmes. A valid Sky Q list can contribute
+zero additional channels. When the two sources use different names for the same
+number and service ID, the standard guide supplies the name.
+
+Successful refreshes log the region, bouquet and counts for channels, TV, radio,
+additional Sky Q services and programmes. On failure the container logs the error
+and waits `REFRESH_HOURS` before trying again. A new container needs one successful
+refresh before it can serve a guide. No IPTV provider credentials or playback
+connections are used for EPG refreshes.
