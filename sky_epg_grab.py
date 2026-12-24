@@ -164,8 +164,8 @@ def get_program_image_url(program_id, aspect_ratio="16-9", size="1200"):
     return f"https://images.metadata.sky.com/pd-image/{program_id}/{aspect_ratio}/{size}"
 
 
-def programs(days_listings, root, sid_to_channel):
-    count = 0
+def programs(days_listings, root, sid_to_channel, seen):
+    count = duplicates = 0
     schedules = days_listings.get('schedule') if isinstance(days_listings, dict) else None
     if not isinstance(schedules, list):
         raise ValueError("Invalid Sky schedule response")
@@ -177,6 +177,14 @@ def programs(days_listings, root, sid_to_channel):
             raise ValueError(f"Unexpected Sky schedule service ID: {sid}")
         channel_id = sid_to_channel[sid]
         for program in schedule['events']:
+            # Sky's daily schedules overlap. Compare the entire source event,
+            # including fields like eid that aren't exported to XMLTV.
+            key = (channel_id, json.dumps(program, sort_keys=True, ensure_ascii=False))
+            if key in seen:
+                duplicates += 1
+                continue
+            seen.add(key)
+
             start_time = time.strftime('%Y%m%d%H%M%S', time.gmtime(program['st']))
             end_time = time.strftime('%Y%m%d%H%M%S', time.gmtime(program['st'] + program['d']))
 
@@ -192,7 +200,7 @@ def programs(days_listings, root, sid_to_channel):
                 image_url = get_program_image_url(program['programmeuuid'])
                 ET.SubElement(program_xml, "icon").set('src', image_url)
             count += 1
-    return count
+    return count, duplicates
 
 
 def chunks(data, size=10):
@@ -202,17 +210,22 @@ def chunks(data, size=10):
 
 
 def get_epg_uris(channel_details, root, days, api_root=HAWK_API, headers=None, batch_size=10):
-    count = 0
+    count = duplicates = 0
     today = datetime.date.today()
     for sid_chunk in chunks(channel_details, batch_size):
+        # Each channel belongs to one batch. Keep its events across all days
+        # and release them before processing the next batch.
+        seen = set()
         sid_to_channel = {sid: f"{num}.uk" for num, (_, sid) in sid_chunk.items()}
         sid_string = ','.join(sid_to_channel)
         for day_offset in range(days):
             date = (today + datetime.timedelta(days=day_offset)).strftime('%Y%m%d')
             epg_url = f"{api_root}/schedule/{date}/{sid_string}"
             day_listings = get_listings(epg_url, headers)
-            count += programs(day_listings, root, sid_to_channel)
-    return count
+            added, skipped = programs(day_listings, root, sid_to_channel, seen)
+            count += added
+            duplicates += skipped
+    return count, duplicates
 
 
 def get_sky_epg_data(filename, days, region, logo_size=DEFAULT_LOGO_SIZE):
@@ -224,18 +237,22 @@ def get_sky_epg_data(filename, days, region, logo_size=DEFAULT_LOGO_SIZE):
     date = time.strftime('%Y%m%d%H%M%S +0000', time.gmtime())
     root = ET.Element("tv", date=date)
     write_channel_xml(root, channels, logo_size)
-    count = get_epg_uris(channel_details, root, days)
+    count, duplicates = get_epg_uris(channel_details, root, days)
     if not count:
         raise ValueError("Sky's standard guide returned no programmes")
     # Atlantis serves a service-specific schedule. Do not borrow the HD feed's
     # programmes for a UHD service: their live event selections can differ.
-    count += get_epg_uris(supplemental, root, days, ATLANTIS_API, SKY_Q_HEADERS, batch_size=1)
+    extra, extra_duplicates = get_epg_uris(
+        supplemental, root, days, ATLANTIS_API, SKY_Q_HEADERS, batch_size=1,
+    )
     index = service_index(region, bouquet, date, channel_details, supplemental)
     write_xml(root, filename, index)
     radio = sum(number.startswith("0") for number in channels)
     logger.info(
-        "Published region=%s bouquet=%s channels=%d tv=%d radio=%d supplemental=%d programmes=%d",
-        region, bouquet, len(channels), len(channels) - radio, radio, len(supplemental), count,
+        "Published region=%s bouquet=%s channels=%d tv=%d radio=%d supplemental=%d "
+        "programmes=%d duplicates_removed=%d",
+        region, bouquet, len(channels), len(channels) - radio, radio, len(supplemental),
+        count + extra, duplicates + extra_duplicates,
     )
 
 

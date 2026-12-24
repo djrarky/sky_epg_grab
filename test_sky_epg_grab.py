@@ -137,6 +137,58 @@ class SupplementalGuideTests(unittest.TestCase):
         response.json.assert_not_called()
 
 
+class ProgrammeDeduplicationTests(unittest.TestCase):
+    event = {'st': 1798150500, 'd': 7800, 't': 'Film', 'sy': 'Synopsis',
+             'programmeuuid': 'picture-1', 'eid': 42}
+
+    def test_daily_overlap_keeps_first_copy_on_each_channel_and_counts_both_sources(self):
+        reordered = dict(reversed(self.event.items()))
+        later = dict(self.event, st=self.event['st'] + 86400)
+
+        def schedule(sid, *events):
+            return {'schedule': [{'sid': sid, 'events': list(events)}]}
+
+        responses = [
+            schedule('1001', self.event, self.event.copy()),
+            schedule(1001, reordered, later),
+            schedule('1336', self.event),
+            schedule('1336', reordered),
+        ]
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(grab, 'get_json', side_effect=[DIRECTORY, HAWK, SKY_Q]), \
+             patch.object(grab, 'get_listings', side_effect=responses) as fetch, \
+             self.assertLogs(grab.logger, level='INFO') as logs:
+            output = Path(directory) / 'guide.xml'
+            grab.get_sky_epg_data(output, 2, 7)
+            programmes = ET.parse(output).findall('programme')
+            self.assertEqual(fetch.call_count, 4)
+            self.assertEqual([p.get('channel') for p in programmes], ['101.uk', '101.uk', '493.uk'])
+            self.assertLess(programmes[0].get('start'), programmes[1].get('start'))
+            self.assertEqual(programmes[0].get('start'), programmes[2].get('start'))
+            self.assertIn('programmes=3 duplicates_removed=3', logs.output[0])
+
+    def test_same_start_preserves_all_distinct_source_events(self):
+        changes = [
+            {'d': 7200}, {'t': 'Other film'}, {'sy': 'Updated synopsis'},
+            {'programmeuuid': 'picture-2'}, {'eid': 43}, {'episodenumber': 2},
+        ]
+        variants = [self.event] + [dict(self.event, **change) for change in changes]
+        root = ET.Element('tv')
+        listings = {'schedule': [{'sid': '1001', 'events': variants + [self.event.copy()]}]}
+        result = grab.programs(listings, root, {'1001': '101.uk'}, set())
+        self.assertEqual(result, (len(variants), 1))
+        self.assertEqual(len(root.findall('programme')), len(variants))
+
+    def test_simulcasts_in_one_batch_and_separate_refreshes_are_independent(self):
+        channels = {'101': ['One', '1001'], '0101': ['Radio', '2001']}
+        listings = {'schedule': [{'sid': sid, 'events': [self.event]} for sid in ('1001', '2001')]}
+        with patch.object(grab, 'get_listings', return_value=listings):
+            for _ in range(2):
+                root = ET.Element('tv')
+                self.assertEqual(grab.get_epg_uris(channels, root, 1), (2, 0))
+                self.assertEqual([p.get('channel') for p in root.findall('programme')], ['101.uk', '0101.uk'])
+
+
 class LastGoodGuideTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()

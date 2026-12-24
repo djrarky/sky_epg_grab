@@ -137,6 +137,18 @@ channel uses its own Sky Q programme schedule; existing channel IDs, numbers and
 regional services retain their standard guide source. Unnumbered event services
 and services without schedule support are excluded.
 
+## Programme deduplication
+
+Sky sometimes returns the same programme in two daily schedules, especially
+when a broadcast crosses midnight. The grabber keeps the first copy on each
+channel when every field in the Sky event matches. JSON field order is ignored.
+This applies to both the standard guide and Sky Q.
+
+Repeat broadcasts at other times and simulcasts on other channels stay in the
+guide. If two entries at the same start time differ in any field, including
+Sky's event ID or description, the grabber keeps both. Each refresh starts
+with an empty set of events.
+
 ## Refresh checks
 
 The grabber keeps the previous files if it cannot resolve a unique HD bouquet,
@@ -145,8 +157,10 @@ fails, or the standard guide has no programmes. A valid Sky Q list can contribut
 zero additional channels. When the two sources use different names for the same
 number and service ID, the standard guide supplies the name.
 
-Successful refreshes log the region, bouquet and counts for channels, TV, radio,
-additional Sky Q services and programmes. On failure the container logs the error
+Successful refreshes log the region, bouquet and counts for channels, TV, radio
+and additional Sky Q services. `programmes` counts the entries written to XMLTV
+and `duplicates_removed` counts the extra copies skipped during the refresh.
+On failure the container logs the error
 and waits `REFRESH_HOURS` before trying again. A new container needs one successful
 refresh before it can serve a guide. No IPTV provider credentials or playback
 connections are used for EPG refreshes.
